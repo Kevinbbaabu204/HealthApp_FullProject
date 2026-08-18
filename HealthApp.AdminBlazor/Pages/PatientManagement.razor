@@ -1,0 +1,404 @@
+@page "/patients"
+@attribute [Authorize(Roles = "Admin")]
+@using Microsoft.AspNetCore.Authorization
+@using HealthApp.Shared.DTOs
+@using HealthApp.Shared.Enums
+@using System.Net
+@inject AdminApiService AdminApi
+
+<PageTitle>Patient Management</PageTitle>
+
+<div class="patient-page">
+    <section class="patient-page-header">
+        <div>
+            <span class="patient-kicker">Admin Module</span>
+            <h1>Patient Management</h1>
+        </div>
+    </section>
+
+    @if (!string.IsNullOrWhiteSpace(message))
+    {
+        <div class="patient-message-card @(isError ? "error" : "success")">
+            <div>
+                <strong>@(isError ? "Action failed" : "Success")</strong>
+                <span>@message</span>
+            </div>
+        </div>
+    }
+
+    <section class="patient-toolbar-card">
+        <div class="patient-search-box">
+            <span>⌕</span>
+            <input placeholder="Search by id, name, email, phone, or insurance id..."
+                   @bind="searchText"
+                   @bind:event="oninput" />
+        </div>
+
+        <select class="patient-filter-select" @onchange="OnGenderChanged">
+            <option value="All">All Genders</option>
+            @foreach (var gender in Enum.GetValues<GenderType>())
+            {
+                <option value="@gender">@gender</option>
+            }
+        </select>
+
+        <select class="patient-filter-select" @onchange="OnInsuranceChanged">
+            <option value="All">All Insurance</option>
+            <option value="WithInsurance">With Insurance</option>
+            <option value="WithoutInsurance">Without Insurance</option>
+        </select>
+
+        <button class="patient-search-button" @onclick="SearchPatients">
+            Search
+        </button>
+    </section>
+
+    @if (isLoading)
+    {
+        <section class="patient-loading-card">
+            <div class="spinner-border text-primary" role="status">
+                <span class="visually-hidden">Loading...</span>
+            </div>
+
+            <div>
+                <h3>Loading patients</h3>
+                <p>Please wait while patient records are loaded.</p>
+            </div>
+
+            <div class="progress patient-progress">
+                <div class="progress-bar progress-bar-striped progress-bar-animated"
+                     role="progressbar"
+                     style="width: 100%">
+                </div>
+            </div>
+        </section>
+    }
+    else if (!string.IsNullOrWhiteSpace(errorMessage))
+    {
+        <div class="admin-message-card error">
+            <div>
+                <strong>Action Failed</strong>
+                <span>@errorMessage</span>
+            </div>
+        </div>
+    }
+    else
+    {
+        <section class="patient-table-card">
+            <div class="patient-table-header patient-table-header-paged">
+                <div>
+                    <h2>Patients</h2>
+                    <p>@totalCount total record(s), showing @patients.Count on this page</p>
+                </div>
+
+                <div class="patient-page-size-pill">
+                    5 per page
+                </div>
+            </div>
+
+            <div class="patient-table-wrapper">
+                <table class="patient-table">
+                    <thead>
+                        <tr>
+                            <th>Patient ID</th>
+                            <th>Name</th>
+                            <th>Email</th>
+                            <th>Phone</th>
+                            <th>Gender</th>
+                            <th>Insurance</th>
+                            <th>Actions</th>
+                        </tr>
+                    </thead>
+
+                    <tbody>
+                        @if (!patients.Any())
+                        {
+                            <tr>
+                                <td colspan="7">
+                                    <div class="patient-empty-state">
+                                        <strong>No patients found</strong>
+                                        <span>Try changing the search text or filters.</span>
+                                    </div>
+                                </td>
+                            </tr>
+                        }
+                        else
+                        {
+                            @foreach (var patient in patients)
+                            {
+                                <tr>
+                                    <td><strong>#@patient.PatientId</strong></td>
+                                    <td>
+                                        <div class="patient-name-cell">
+                                            <div class="patient-avatar-cell">@GetInitials(patient.FullName)</div>
+                                            <div>
+                                                <strong>@patient.FullName</strong>
+                                                <span>Created @patient.CreatedDate.ToString("dd MMM yyyy")</span>
+                                            </div>
+                                        </div>
+                                    </td>
+                                    <td>@(patient.Email ?? "Not provided")</td>
+                                    <td>@patient.PhoneNumber</td>
+                                    <td>
+                                        <span class="patient-badge gender">@patient.Gender</span>
+                                    </td>
+                                    <td>
+                                        @if (string.IsNullOrWhiteSpace(patient.InsuranceId))
+                                        {
+                                            <span class="patient-badge muted">Not Available</span>
+                                        }
+                                        else
+                                        {
+                                            <span class="patient-badge insured">@patient.InsuranceId</span>
+                                        }
+                                    </td>
+                                    <td>
+                                        <button class="patient-view-button" @onclick="() => ViewPatient(patient)">
+                                            View
+                                        </button>
+                                    </td>
+                                </tr>
+                            }
+                        }
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="patient-pagination-bar">
+                <button class="patient-pagination-button"
+                        disabled="@(!hasPreviousPage || isLoading)"
+                        @onclick="PreviousPage">
+                    Previous
+                </button>
+
+                <div class="patient-pagination-info">
+                    <strong>Page @pageNumber of @SafeTotalPages</strong>
+                    <span>@totalCount total records</span>
+                </div>
+
+                <button class="patient-pagination-button"
+                        disabled="@(!hasNextPage || isLoading)"
+                        @onclick="NextPage">
+                    Next
+                </button>
+            </div>
+        </section>
+    }
+</div>
+
+@if (selectedPatient is not null)
+{
+    <div class="patient-modal-backdrop">
+        <div class="patient-modal">
+            <div class="patient-modal-header">
+                <div>
+                    <span>Patient Details</span>
+                    <h2>@selectedPatient.FullName</h2>
+                </div>
+
+                <button class="patient-modal-x" @onclick="CloseDetails">×</button>
+            </div>
+
+            <div class="patient-detail-hero">
+                <div class="patient-detail-avatar">@GetInitials(selectedPatient.FullName)</div>
+                <div>
+                    <strong>@selectedPatient.FullName</strong>
+                    <span>Patient ID: @selectedPatient.PatientId</span>
+                </div>
+            </div>
+
+            <div class="patient-detail-grid">
+                <div>
+                    <span>Email</span>
+                    <strong>@(selectedPatient.Email ?? "Not provided")</strong>
+                </div>
+
+                <div>
+                    <span>Phone Number</span>
+                    <strong>@selectedPatient.PhoneNumber</strong>
+                </div>
+
+                <div>
+                    <span>Gender</span>
+                    <strong>@selectedPatient.Gender</strong>
+                </div>
+
+                <div>
+                    <span>Date of Birth</span>
+                    <strong>@selectedPatient.DateOfBirth.ToString("dd MMM yyyy")</strong>
+                </div>
+
+                <div>
+                    <span>Insurance ID</span>
+                    <strong>
+                        @(string.IsNullOrWhiteSpace(selectedPatient.InsuranceId)
+                            ? "Not available"
+                            : selectedPatient.InsuranceId)
+                    </strong>
+                </div>
+
+                <div>
+                    <span>Created Date</span>
+                    <strong>@selectedPatient.CreatedDate.ToString("dd MMM yyyy")</strong>
+                </div>
+            </div>
+
+            <div class="patient-modal-actions">
+                <button class="patient-close-outline" type="button" @onclick="CloseDetails">Close</button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private List<PatientDto> patients = new();
+    private PatientDto? selectedPatient;
+    private string searchText = string.Empty;
+    private GenderType? selectedGender;
+    private bool? hasInsurance;
+    private bool isLoading = true;
+    private string? errorMessage;
+    private string? message;
+    private bool isError;
+
+    private int pageNumber = 1;
+    private const int PageSize = 5;
+    private int totalCount;
+    private int totalPages;
+    private bool hasPreviousPage;
+    private bool hasNextPage;
+
+    private int SafeTotalPages => totalPages < 1 ? 1 : totalPages;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadPatientsAsync();
+    }
+
+    private async Task SearchPatients()
+    {
+        pageNumber = 1;
+        await LoadPatientsAsync();
+    }
+
+    private async Task OnGenderChanged(ChangeEventArgs e)
+    {
+        var value = e.Value?.ToString();
+
+        if (string.IsNullOrWhiteSpace(value) || value == "All")
+        {
+            selectedGender = null;
+        }
+        else if (Enum.TryParse<GenderType>(value, out var gender))
+        {
+            selectedGender = gender;
+        }
+
+        pageNumber = 1;
+        await LoadPatientsAsync();
+    }
+
+    private async Task OnInsuranceChanged(ChangeEventArgs e)
+    {
+        var value = e.Value?.ToString();
+
+        hasInsurance = value switch
+        {
+            "WithInsurance" => true,
+            "WithoutInsurance" => false,
+            _ => null
+        };
+
+        pageNumber = 1;
+        await LoadPatientsAsync();
+    }
+
+    private async Task LoadPatientsAsync()
+    {
+        try
+        {
+            isLoading = true;
+            errorMessage = null;
+            message = null;
+            isError = false;
+
+            var result = await AdminApi.GetPatientsAsync(
+                searchText,
+                selectedGender,
+                hasInsurance,
+                pageNumber,
+                PageSize);
+
+            patients = result.Items;
+            pageNumber = result.PageNumber;
+            totalCount = result.TotalCount;
+            totalPages = result.TotalPages;
+            hasPreviousPage = result.HasPreviousPage;
+            hasNextPage = result.HasNextPage;
+        }
+        catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.Unauthorized)
+        {
+            errorMessage = "Session expired. Please login again.";
+        }
+        catch
+        {
+            errorMessage = "Unable to load patients. Please check API connection or login again.";
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    private async Task PreviousPage()
+    {
+        if (!hasPreviousPage)
+        {
+            return;
+        }
+
+        pageNumber--;
+        await LoadPatientsAsync();
+    }
+
+    private async Task NextPage()
+    {
+        if (!hasNextPage)
+        {
+            return;
+        }
+
+        pageNumber++;
+        await LoadPatientsAsync();
+    }
+
+    private void ViewPatient(PatientDto patient)
+    {
+        selectedPatient = patient;
+    }
+
+    private void CloseDetails()
+    {
+        selectedPatient = null;
+    }
+
+    private static string GetInitials(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return "P";
+        }
+
+        var parts = name
+            .Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .Take(2)
+            .ToList();
+
+        if (parts.Count == 0)
+        {
+            return "P";
+        }
+
+        return new string(parts.Select(part => part[0]).ToArray()).ToUpper();
+    }
+}
