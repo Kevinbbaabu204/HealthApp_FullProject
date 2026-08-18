@@ -1,0 +1,572 @@
+<div class="doctor-appointments-page">
+  <section class="doctor-appointments-hero">
+    <div>
+      <span class="doctor-kicker">Doctor Portal</span>
+      <h1>Appointments</h1>
+      <p>Review consultations, confirm appointments, cancel when unavailable, and add health records.</p>
+    </div>
+  </section>
+
+  @if (message()) {
+    <div class="doctor-message-card" [class.error]="isError()" [class.success]="!isError()">
+      <strong>{{ isError() ? 'Action Failed' : 'Success' }}</strong>
+      <span>{{ message() }}</span>
+    </div>
+  }
+
+  @if (pendingReminders().length > 0) {
+    <section class="pending-reminder-panel">
+      <div class="pending-reminder-header">
+        <div>
+          <span class="pending-reminder-kicker">Action Required</span>
+          <h2>Pending Appointment Reminders</h2>
+          <p>{{ pendingReminders().length }} appointment(s) require confirmation or cancellation.</p>
+        </div>
+
+        <button class="review-pending-button" type="button" (click)="showAllPendingReminders()">
+          Review Pending
+        </button>
+      </div>
+
+      <div class="pending-reminder-list">
+        @for (reminder of visiblePendingReminders(); track reminder.appointment.appointmentId) {
+          <article
+            class="pending-reminder-card"
+            [class.info]="reminder.severity === 'info'"
+            [class.warning]="reminder.severity === 'warning'"
+            [class.urgent]="reminder.severity === 'urgent'"
+            [class.critical]="reminder.severity === 'critical'"
+            [class.overdue]="reminder.severity === 'overdue'"
+          >
+            <div class="pending-reminder-icon" aria-hidden="true">
+              @if (reminder.severity === 'overdue') { ! }
+              @else if (reminder.severity === 'critical') { !! }
+              @else { ⏱ }
+            </div>
+
+            <div class="pending-reminder-content">
+              <div class="pending-reminder-title-row">
+                <div>
+                  <span class="pending-severity-label">{{ reminder.title }}</span>
+                  <h3>Appointment #{{ reminder.appointment.appointmentId }} · {{ reminder.appointment.patientName || 'Patient' }}</h3>
+                </div>
+                <span class="pending-time-badge">{{ reminder.timeLabel }}</span>
+              </div>
+
+              <p>{{ reminder.message }}</p>
+
+              <div class="pending-reminder-meta">
+                <span>{{ formatDate(reminder.appointment.scheduledDate) }}</span>
+                <span>{{ reminder.appointment.timeSlot }}</span>
+                <span>Patient ID: {{ reminder.appointment.patientId }}</span>
+              </div>
+            </div>
+
+            <div class="pending-reminder-actions">
+              <button class="reminder-action-button view" type="button" (click)="openPatientModal(reminder.appointment)">
+                View Patient
+              </button>
+
+              @if (reminder.severity !== 'overdue') {
+                <button class="reminder-action-button confirm" type="button" (click)="confirmAppointment(reminder.appointment)">
+                  Confirm
+                </button>
+              }
+
+              <button class="reminder-action-button cancel" type="button" (click)="openCancelModal(reminder.appointment)">
+                Cancel
+              </button>
+            </div>
+          </article>
+        }
+      </div>
+
+      @if (pendingReminders().length > visiblePendingReminders().length) {
+        <div class="pending-reminder-more">
+          <span>{{ pendingReminders().length - visiblePendingReminders().length }} more pending appointment(s) require attention.</span>
+          <button type="button" (click)="showAllPendingReminders()">Show all reminders</button>
+        </div>
+      }
+    </section>
+  }
+
+
+  <section class="doctor-filter-card">
+    <div class="doctor-search-box">
+      <span>⌕</span>
+      <input
+        type="text"
+        placeholder="Search by patient, appointment ID, patient ID, or time slot..."
+        [ngModel]="searchText()"
+        (ngModelChange)="updateSearchText($event)"
+      />
+    </div>
+
+    <select
+      class="doctor-filter-select"
+      [ngModel]="statusFilter()"
+      (ngModelChange)="updateStatusFilter($event)"
+    >
+      <option value="All">All Status</option>
+      <option value="Pending">Pending</option>
+      <option value="Confirmed">Confirmed</option>
+      <option value="Completed">Completed</option>
+      <option value="Cancelled">Cancelled</option>
+    </select>
+
+    <select
+      class="doctor-filter-select"
+      [ngModel]="dateFilter()"
+      (ngModelChange)="updateDateFilter($event)"
+    >
+      <option value="All">All Dates</option>
+      <option value="Today">Today</option>
+      <option value="Upcoming">Upcoming</option>
+      <option value="Past">Past</option>
+    </select>
+
+    <button class="doctor-clear-filter-button" type="button" (click)="clearFilters()">
+      Clear
+    </button>
+  </section>
+
+  <section class="doctor-table-card">
+    <div class="doctor-table-header">
+      <div>
+        <h2>Appointment List</h2>
+        <p>
+          {{ filteredAppointments().length }} appointment(s) shown from
+          {{ doctorState.appointments().length }} assigned
+        </p>
+      </div>
+    </div>
+
+    <div class="doctor-table-wrapper">
+      <table class="doctor-appointments-table">
+        <thead>
+          <tr>
+            <th>Appointment ID</th>
+            <th>Patient</th>
+            <th>Date</th>
+            <th>Time Slot</th>
+            <th>Status</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+
+        <tbody>
+          @if (filteredAppointments().length === 0) {
+            <tr>
+              <td colspan="6">
+                <div class="doctor-empty-state">
+                  <strong>No appointments found.</strong>
+                  <span>Your assigned appointments will appear here.</span>
+                </div>
+              </td>
+            </tr>
+          } @else {
+            @for (appointment of pagedFilteredAppointments(); track appointment.appointmentId) {
+              <tr>
+                <td>
+                  <strong>#{{ appointment.appointmentId }}</strong>
+                </td>
+
+                <td>
+                  <div class="patient-name-cell">
+                    <div class="patient-avatar-cell">
+                      {{ appointment.patientName?.charAt(0) }}
+                    </div>
+
+                    <div>
+                      <strong>{{ appointment.patientName }}</strong>
+                      <span>Patient ID: {{ appointment.patientId }}</span>
+                    </div>
+                  </div>
+                </td>
+
+                <td>{{ formatDate(appointment.scheduledDate) }}</td>
+
+                <td>
+                  <strong>{{ appointment.timeSlot }}</strong>
+                </td>
+
+                <td>
+                  <span class="doctor-status-pill {{ appointment.status.toLowerCase() }}">
+                    {{ appointment.status }}
+                  </span>
+                </td>
+
+                <td>
+                  <div class="doctor-action-buttons">
+                    @if (appointment.status === 'Pending') {
+                      <button
+                        class="action-btn view"
+                        type="button"
+                        (click)="openPatientModal(appointment)"
+                      >
+                        View Patient
+                      </button>
+
+                      <button
+                        class="action-btn confirm"
+                        type="button"
+                        (click)="confirmAppointment(appointment)"
+                      >
+                        Confirm
+                      </button>
+
+                      <button
+                        class="action-btn cancel"
+                        type="button"
+                        (click)="openCancelModal(appointment)"
+                      >
+                        Cancel
+                      </button>
+                    }
+
+                    @if (appointment.status === 'Confirmed') {
+                      <button
+                        class="action-btn view"
+                        type="button"
+                        (click)="openPatientModal(appointment)"
+                      >
+                        View Patient
+                      </button>
+
+                      <button
+                        class="action-btn record"
+                        type="button"
+                        (click)="openAddRecordPanel(appointment)"
+                      >
+                        Add Record
+                      </button>
+
+                      <button
+                        class="action-btn cancel"
+                        type="button"
+                        (click)="openCancelModal(appointment)"
+                      >
+                        Cancel
+                      </button>
+                    }
+
+                    @if (appointment.status === 'Completed') {
+                      <button
+                        class="action-btn record"
+                        type="button"
+                        (click)="openRecordModal(appointment)"
+                      >
+                        View Record
+                      </button>
+                    }
+
+                    @if (appointment.status === 'Cancelled') {
+                      <button
+                        class="action-btn view"
+                        type="button"
+                        (click)="openCancelledDetailsModal(appointment)"
+                      >
+                        View Details
+                      </button>
+                    }
+                  </div>
+                </td>
+              </tr>
+            }
+          }
+        </tbody>
+      </table>
+    </div>
+
+    <app-pagination
+      [totalItems]="filteredAppointments().length"
+      [pageSize]="pageSize"
+      [currentPage]="currentPage()"
+      (pageChange)="onPageChange($event)"
+    ></app-pagination>
+  </section>
+</div>
+
+@if (doctorState.selectedPatient(); as selectedPatient) {
+  <div class="doctor-modal-backdrop">
+    <div class="doctor-modal">
+      <div class="doctor-modal-header">
+        <div>
+          <span>Patient Profile</span>
+          <h2>{{ selectedPatient.fullName }}</h2>
+        </div>
+
+        <button class="doctor-modal-x" type="button" (click)="closePatientModal()">×</button>
+      </div>
+
+      <div class="patient-detail-grid">
+        <div>
+          <span>Email</span>
+          <strong>{{ selectedPatient.email || 'Not provided' }}</strong>
+        </div>
+
+        <div>
+          <span>Phone</span>
+          <strong>{{ selectedPatient.phoneNumber }}</strong>
+        </div>
+
+        <div>
+          <span>Gender</span>
+          <strong>{{ selectedPatient.gender }}</strong>
+        </div>
+
+        <div>
+          <span>Date of Birth</span>
+          <strong>{{ formatDate(selectedPatient.dateOfBirth) }}</strong>
+        </div>
+
+        <div>
+          <span>Insurance ID</span>
+          <strong>{{ selectedPatient.insuranceId || 'Not available' }}</strong>
+        </div>
+      </div>
+
+      <div class="history-section">
+        <h3>Health History</h3>
+
+        @if (doctorState.selectedPatientHistory().length === 0) {
+          <div class="history-empty">
+            No health records found for this patient.
+          </div>
+        } @else {
+          <div class="history-list">
+            @for (record of doctorState.selectedPatientHistory(); track record.healthRecordId) {
+              <div class="history-item">
+                <strong>{{ formatDate(record.visitDate) }} · {{ record.doctorName }}</strong>
+                <span>Diagnosis: {{ record.diagnosis }}</span>
+                <span>Prescription: {{ record.prescription }}</span>
+
+                @if (record.notes) {
+                  <span>Notes: {{ record.notes }}</span>
+                }
+              </div>
+            }
+          </div>
+        }
+      </div>
+    </div>
+  </div>
+}
+
+@if (selectedCancelAppointment(); as appointmentToCancel) {
+  <div class="doctor-modal-backdrop">
+    <div class="doctor-modal small">
+      <div class="doctor-modal-header">
+        <div>
+          <span>Cancel Appointment</span>
+          <h2>Reason Required</h2>
+        </div>
+
+        <button class="doctor-modal-x" type="button" (click)="closeCancelModal()">×</button>
+      </div>
+
+      <p class="modal-info-text">
+        Cancelling appointment
+        <strong>#{{ appointmentToCancel.appointmentId }}</strong>
+        for
+        <strong>{{ appointmentToCancel.patientName }}</strong>.
+      </p>
+
+      <div class="doctor-field">
+        <label>Cancellation Reason
+        <textarea
+          rows="4"
+          class="doctor-textarea"
+          placeholder="Enter cancellation reason"
+          [ngModel]="cancellationReason()"
+          (ngModelChange)="cancellationReason.set($event)"
+        ></textarea>
+        </label>
+      </div>
+
+      <div class="doctor-modal-actions">
+        <button class="outline-btn" type="button" (click)="closeCancelModal()">
+          Close
+        </button>
+
+        <button class="danger-btn" type="button" (click)="cancelAppointment()">
+          Confirm Cancel
+        </button>
+      </div>
+    </div>
+  </div>
+}
+
+@if (selectedCancelledAppointment(); as cancelledAppointment) {
+  <div class="doctor-modal-backdrop">
+    <div class="doctor-modal small">
+      <div class="doctor-modal-header">
+        <div>
+          <span>Cancelled Appointment</span>
+          <h2>Cancellation Details</h2>
+        </div>
+
+        <button
+          class="doctor-modal-x"
+          type="button"
+          (click)="closeCancelledDetailsModal()"
+        >
+          ×
+        </button>
+      </div>
+
+      <div class="cancelled-detail-grid">
+        <div>
+          <span>Appointment ID</span>
+          <strong>#{{ cancelledAppointment.appointmentId }}</strong>
+        </div>
+
+        <div>
+          <span>Patient</span>
+          <strong>{{ cancelledAppointment.patientName }}</strong>
+        </div>
+
+        <div>
+          <span>Date</span>
+          <strong>{{ formatDate(cancelledAppointment.scheduledDate) }}</strong>
+        </div>
+
+        <div>
+          <span>Time Slot</span>
+          <strong>{{ cancelledAppointment.timeSlot }}</strong>
+        </div>
+
+        <div>
+          <span>Status</span>
+          <strong>{{ cancelledAppointment.status }}</strong>
+        </div>
+      </div>
+
+      <div class="cancelled-reason-box">
+        <span>Cancellation Reason</span>
+        <strong>
+          {{
+            cancelledAppointment.cancellationReason ||
+            'No cancellation reason was provided.'
+          }}
+        </strong>
+      </div>
+
+      <div class="doctor-modal-actions">
+        <button
+          class="outline-btn"
+          type="button"
+          (click)="closeCancelledDetailsModal()"
+        >
+          Close
+        </button>
+      </div>
+    </div>
+  </div>
+}
+
+@if (selectedRecordAppointment(); as recordAppointment) {
+  <div class="record-drawer-backdrop">
+    <aside class="record-drawer">
+      <div class="record-drawer-header">
+        <div>
+          <span>Add Health Record</span>
+          <h2>{{ recordAppointment.patientName }}</h2>
+          <p>Appointment #{{ recordAppointment.appointmentId }}</p>
+        </div>
+
+        <button class="doctor-modal-x" type="button" (click)="closeAddRecordPanel()">×</button>
+      </div>
+
+      <div class="doctor-field">
+        <label>Diagnosis
+        <textarea
+          rows="4"
+          class="doctor-textarea"
+          placeholder="Enter diagnosis"
+          [ngModel]="diagnosis()"
+          (ngModelChange)="diagnosis.set($event)"
+        ></textarea>
+        </label>
+      </div>
+
+      <div class="doctor-field">
+        <label>Prescription
+        <textarea
+          rows="4"
+          class="doctor-textarea"
+          placeholder="Enter prescription"
+          [ngModel]="prescription()"
+          (ngModelChange)="prescription.set($event)"
+        ></textarea>
+        </label>
+      </div>
+
+      <div class="doctor-field">
+        <label>Notes
+        <textarea
+          rows="4"
+          class="doctor-textarea"
+          placeholder="Optional notes"
+          [ngModel]="notes()"
+          (ngModelChange)="notes.set($event)"
+        ></textarea>
+        </label>
+      </div>
+
+      <div class="doctor-modal-actions">
+        <button class="outline-btn" type="button" (click)="closeAddRecordPanel()">
+          Close
+        </button>
+
+        <button class="save-btn" type="button" (click)="addHealthRecord()">
+          Save Record
+        </button>
+      </div>
+    </aside>
+  </div>
+}
+
+@if (doctorState.selectedRecord(); as selectedRecord) {
+  <div class="doctor-modal-backdrop">
+    <div class="doctor-modal">
+      <div class="doctor-modal-header">
+        <div>
+          <span>Health Record</span>
+          <h2>{{ selectedRecord.patientName }}</h2>
+        </div>
+
+        <button class="doctor-modal-x" type="button" (click)="closeRecordModal()">×</button>
+      </div>
+
+      <div class="record-detail-section">
+        <div>
+          <span>Visit Date</span>
+          <strong>{{ formatDate(selectedRecord.visitDate) }}</strong>
+        </div>
+
+        <div>
+          <span>Doctor</span>
+          <strong>{{ selectedRecord.doctorName }}</strong>
+        </div>
+
+        <div>
+          <span>Diagnosis</span>
+          <strong>{{ selectedRecord.diagnosis }}</strong>
+        </div>
+
+        <div>
+          <span>Prescription</span>
+          <strong>{{ selectedRecord.prescription }}</strong>
+        </div>
+
+        @if (selectedRecord.notes) {
+          <div>
+            <span>Notes</span>
+            <strong>{{ selectedRecord.notes }}</strong>
+          </div>
+        }
+      </div>
+    </div>
+  </div>
+}
